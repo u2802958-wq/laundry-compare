@@ -1,0 +1,8 @@
+fastapi>=0.115,<1
+uvicorn>=0.30,<1
+python-multipart>=0.0.9
+numpy>=1.26,<3
+opencv-python-headless>=4.9
+onnxruntime>=1.18
+rapidocr>=3.0
+scipy>=1.11

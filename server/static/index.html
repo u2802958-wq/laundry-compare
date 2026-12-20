@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>세탁물 입고·출고 비교</title>
+<meta name="description" content="호실 통 사진으로 입고와 출고 때 옷의 종류·개수·색을 비교해 빠진 옷과 남의 옷을 알려줘요.">
+<meta property="og:title" content="세탁물 입고·출고 비교">
+<meta property="og:description" content="호실 통 사진으로 입고와 출고 때 옷의 종류·개수·색을 비교해 빠진 옷과 남의 옷을 알려줘요.">
+<link rel="stylesheet" href="style.css?v=9">
+</head>
+<body>
+<header class="top">
+  <h1>세탁물 입고·출고 비교</h1>
+  <div class="seg" role="group" aria-label="단계">
+    <button type="button" data-stage="IN" class="on">입고 IN</button>
+    <button type="button" data-stage="OUT">출고 OUT</button>
+  </div>
+  <span class="meta">날짜 <b id="today">-</b></span>
+  <span id="modeBadge" class="badge warn" hidden>간이 비교 모드</span>
+  <nav class="tabs" aria-label="화면">
+    <button type="button" data-view="capture" class="on">촬영</button>
+    <button type="button" data-view="result">결과</button>
+    <button type="button" data-view="settings">설정</button>
+  </nav>
+</header>
+
+<main>
+  <!-- 촬영 -->
+  <section id="view-capture" class="view">
+    <div class="cols">
+      <div class="panel">
+        <div class="panel-h">
+          <span id="liveTitle">실시간 화면</span>
+          <span id="stabState" class="state">카메라 꺼짐</span>
+        </div>
+        <div class="stage" id="stage">
+          <video id="video" playsinline muted></video>
+          <canvas id="overlay"></canvas>
+          <div id="camEmpty" class="cam-empty">카메라를 켜 주세요. 카메라가 없으면 사진 파일로도 할 수 있어요.</div>
+        </div>
+        <div class="bar">
+          <button type="button" id="camBtn" disabled>카메라 켜기</button>
+          <span id="camMsg" class="muted"></span>
+        </div>
+      </div>
+
+      <div class="panel side">
+        <div id="stepRoom">
+          <div class="panel-h"><span>1. 호실 정하기 · <b class="stageName"></b></span></div>
+          <div class="field">
+            <label for="roomSel">호실 목록에서 선택 (찍지 않아도 돼요)</label>
+            <select id="roomSel"></select>
+          </div>
+          <p class="muted">또는 바구니의 호실 표시를 점선 구역에 비추고 '호실 읽기'를 누르거나, 호실 표시를 찍은 사진을 '사진으로 읽기'로 고르면 목록이 자동으로 골라져요. 카메라가 꺼져 있어도 목록이나 사진으로 시작할 수 있어요.</p>
+          <div class="bar">
+            <button type="button" id="readRoomBtn" disabled>호실 읽기</button>
+            <label class="btn file">사진으로 읽기<input type="file" id="roomFile" accept="image/*"></label>
+          </div>
+          <div id="roomInfo" class="room-info"></div>
+          <div id="roomExisting"></div>
+          <div class="bar"><button type="button" id="startRoomBtn" class="primary" disabled>이 호실로 시작</button></div>
+        </div>
+
+        <div id="stepCount" hidden>
+          <div class="panel-h">
+            <span>2. 옷 세기 · <b id="curRoom"></b> <span class="stageName"></span></span>
+            <span class="hbtns">
+              <button type="button" id="readRoomBtn2" disabled title="카메라를 켜면 눌러져요">호실 읽기</button>
+              <label class="btn file">호실 사진<input type="file" id="roomFile2" accept="image/*"></label>
+              <button type="button" id="changeRoomBtn">호실 바꾸기</button>
+            </span>
+          </div>
+          <p class="muted">다른 바구니로 바꿀 땐 호실 표시를 비추고 '호실 읽기'(또는 '호실 사진')를 누르면 바로 그 호실로 넘어가요. 옷더미를 비추고 '안정됨'이 되면 '이 묶음 확정'을 누르세요. 누르면 바로 이 호실에 저장돼요. 옷이 많으면 나눠서 찍고, 센 옷은 치운 뒤 다음 묶음을 비춰 주세요.</p>
+          <table class="tbl" id="liveCounts"></table>
+          <div class="bar">
+            <button type="button" id="shootBtn" class="primary" disabled>이 묶음 확정</button>
+            <label class="btn file">옷 사진 파일로<input type="file" id="fileIn" accept="image/*" multiple></label>
+          </div>
+          <div class="panel-h sub">
+            <span>이 호실에 저장된 옷</span>
+            <button type="button" id="undoBtn" disabled>마지막 묶음 빼기</button>
+          </div>
+          <table class="tbl" id="roomTotal"></table>
+        </div>
+
+        <div class="panel-h sub"><span>오늘 찍은 호실</span></div>
+        <div id="savedList" class="saved"></div>
+      </div>
+    </div>
+
+    <div id="review" class="panel" hidden>
+      <div class="panel-h">
+        <span>묶음 확인 · <b id="rvTitle"></b></span>
+        <span id="rvState" class="state"></span>
+      </div>
+      <div class="cols">
+        <div>
+          <div class="stage still"><canvas id="rvCanvas"></canvas></div>
+          <div class="bar">
+            <button type="button" id="addBoxBtn">박스 추가</button>
+            <select id="addCls" aria-label="추가할 종류"></select>
+            <button type="button" id="delBoxBtn" disabled>선택 박스 삭제</button>
+            <span id="editHint" class="muted">박스를 누르면 선택돼요.</span>
+          </div>
+        </div>
+        <div>
+          <div id="rvNotice"></div>
+          <table class="tbl" id="rvCounts"></table>
+          <div class="bar">
+            <button type="button" id="addShotBtn" class="primary">고친 내용 저장</button>
+            <button type="button" id="cancelShotBtn">닫기</button>
+          </div>
+          <div id="saveMsg" class="muted"></div>
+        </div>
+      </div>
+    </div>
+
+    <dialog id="nextPanel" class="next-dlg" aria-labelledby="nextTitle">
+      <div class="panel-h"><span id="nextTitle"></span></div>
+      <p id="nextMsg"></p>
+      <div class="next-acts">
+        <button type="button" id="sameRoomBtn" class="big primary"><b id="sameRoomLbl">같은 호실 계속 찍기</b><small>센 옷은 치우고 다음 묶음을 비춰요</small><kbd>1</kbd></button>
+        <button type="button" id="nextRoomBtn" class="big"><b id="nextRoomLbl">다음 호실</b><small id="nextRoomSub">목록의 다음 호실로 바로 넘어가요</small><kbd>2</kbd></button>
+        <button type="button" id="swapStageBtn" class="big"><b id="swapStageLbl">출고 찍기</b><small id="swapStageSub">같은 호실의 다른 단계로 바꿔요</small><kbd>3</kbd></button>
+        <button type="button" id="editShotBtn" class="big"><b>이 묶음 고치기</b><small>박스를 추가·삭제해 다시 저장해요</small><kbd>4</kbd></button>
+      </div>
+      <div class="next-pick">
+        <label for="nextRoomSel">다른 호실 고르기</label>
+        <select id="nextRoomSel"></select>
+        <button type="button" id="pickRoomBtn" disabled>이 호실로 시작</button>
+      </div>
+      <div class="next-pick">
+        <span>바구니 호실 표시로</span>
+        <button type="button" id="readRoomBtn3" disabled title="카메라를 켜면 눌러져요">호실 읽기 (카메라)</button>
+        <label class="btn file">호실 사진으로 읽기<input type="file" id="roomFile3" accept="image/*"></label>
+      </div>
+      <div class="next-foot"><button type="button" id="closeNextBtn">닫기</button></div>
+    </dialog>
+  </section>
+
+  <!-- 결과 -->
+  <section id="view-result" class="view" hidden>
+    <div class="panel">
+      <div class="panel-h">
+        <span>입고·출고 비교</span>
+        <span class="row">
+          <label for="resDay">날짜</label>
+          <input type="date" id="resDay">
+          <label class="chk"><input type="checkbox" id="showAll"> 전체 보기</label>
+          <button type="button" id="cmpBtn">다시 비교</button>
+        </span>
+      </div>
+      <div id="resSummary" class="summary"></div>
+      <div class="scroll"><table class="tbl res" id="resTable"></table></div>
+    </div>
+    <div class="panel">
+      <div class="panel-h"><span>보고서</span></div>
+      <pre id="reportText" class="report"></pre>
+    </div>
+  </section>
+
+  <!-- 설정 -->
+  <section id="view-settings" class="view" hidden>
+    <form class="panel" id="setForm">
+      <div class="panel-h"><span>탐지</span></div>
+      <div class="grid">
+        <div class="field"><label for="s-conf">신뢰도 기준 (conf)</label><input id="s-conf" name="conf" type="number" step="0.01" min="0.01" max="0.99"></div>
+        <div class="field"><label for="s-iou">겹침 제거 기준 (NMS iou)</label><input id="s-iou" name="iou" type="number" step="0.01" min="0.05" max="0.99"></div>
+        <div class="field"><label for="s-n_frames">안정화 프레임 수</label><input id="s-n_frames" name="n_frames" type="number" step="1" min="1" max="60"></div>
+        <div class="field"><label class="chk"><input id="s-agnostic" name="agnostic" type="checkbox"> 종류 무관 겹침 제거 (agnostic)</label></div>
+      </div>
+      <div class="panel-h"><span>비교</span></div>
+      <div class="grid">
+        <div class="field"><label for="s-w_emb">임베딩 가중치 (w_emb)</label><input id="s-w_emb" name="w_emb" type="number" step="0.01" min="0" max="1"></div>
+        <div class="field"><label for="s-w_color">색 가중치 (w_color)</label><input id="s-w_color" name="w_color" type="number" step="0.01" min="0" max="1"></div>
+        <div class="field"><label for="s-match_thr">같은 옷 기준 (match_thr)</label><input id="s-match_thr" name="match_thr" type="number" step="0.01" min="0" max="1"></div>
+        <div class="field"><label for="s-suggest_thr">주인 추정 기준 (suggest_thr)</label><input id="s-suggest_thr" name="suggest_thr" type="number" step="0.01" min="0" max="1"></div>
+        <div class="field"><label for="s-weak_margin">애매한 매칭 여유 (weak_margin)</label><input id="s-weak_margin" name="weak_margin" type="number" step="0.01" min="0" max="0.5"></div>
+      </div>
+      <p class="note">이 임계값은 합성 데이터로 잰 시작값이에요.</p>
+      <div class="bar">
+        <button type="submit" class="primary">저장</button>
+        <button type="button" id="resetBtn">시작값으로 되돌리기</button>
+        <span id="setMsg" class="muted"></span>
+      </div>
+      <div class="panel-h sub"><span>기록 지우기 (실험용)</span></div>
+      <p class="note">지운 기록은 되돌릴 수 없어요. 누르면 몇 건을 지우는지 먼저 보여 줘요.</p>
+      <div class="bar"><button type="button" id="wipeTodayBtn">오늘 기록 지우기</button></div>
+      <div class="wipe-range">
+        <div class="field"><label for="wipeStart">시작 날짜</label><input type="date" id="wipeStart"></div>
+        <div class="field"><label for="wipeEnd">끝 날짜</label><input type="date" id="wipeEnd"></div>
+        <label class="chk"><input type="checkbox" id="wipeAll"> 전체 기간</label>
+        <button type="button" id="wipeRangeBtn">선택 기간 기록 지우기</button>
+      </div>
+      <div id="wipeConfirm"></div>
+      <div class="panel-h sub"><span>상태</span></div>
+      <dl id="sysInfo" class="sys"></dl>
+    </form>
+  </section>
+</main>
+<script src="app.js?v=11"></script>
+</body>
+</html>
