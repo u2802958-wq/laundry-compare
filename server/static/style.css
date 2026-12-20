@@ -9,7 +9,7 @@ b { font-weight: 600; }
 .meta { color: #555; }
 .tabs { margin-left: auto; display: flex; }
 main { padding: 14px 16px 40px; max-width: 1320px; margin: 0 auto; display: grid; gap: 14px; }
-.view { display: grid; gap: 14px; }
+.view { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 
 /* 2000년대식 돌출 버튼 */
 button, .btn { font: inherit; font-size: 13px; padding: 5px 12px; border: 1px solid #8a8a8a; border-radius: 0; color: #1d1d1f;
@@ -78,6 +78,7 @@ label { font-size: 12px; color: #444; }
 .summary { margin-bottom: 10px; font-size: 13px; }
 .scroll { overflow-x: auto; }
 .res td.st { white-space: nowrap; font-weight: 600; }
+.res th { white-space: nowrap; }
 .res tr.issue td.st { color: #b3261e; }
 .res tr.ok td.st { color: #1f3a5f; }
 .res .need { color: #b3261e; font-weight: 600; }
@@ -86,7 +87,8 @@ label { font-size: 12px; color: #444; }
 .report { margin: 0; white-space: pre-wrap; font-family: inherit; font-size: 13px; line-height: 1.7; }
 
 @media (max-width: 860px) {
-  .cols { grid-template-columns: 1fr; }
+  .cols { grid-template-columns: minmax(0, 1fr); }
+  .stage { min-height: 0; }
   .tabs { margin-left: 0; }
 }
 

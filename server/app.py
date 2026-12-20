@@ -1,5 +1,6 @@
 """기숙사 세탁물 입고/출고 비교 - 웹 서버.
 laundry_core.py, embedder_dino.py, ocr_room.py, assemble_models.py 는 수정하지 않고 import 해서 쓴다."""
+import base64
 import json
 import logging
 import os
@@ -596,6 +597,138 @@ def compare(day: str | None = None, all: bool = False):
     labels = {i.uid: i.label for i in every}
     return {"day": day, "simple_mode": simple, "result": res.to_dict(), "labels": labels,
             "report": format_report(res, only_problems=not all), "compared": len(both), "pending": pending}
+
+
+# ------------------------------------------------------------------
+# 6) 저장 없는 인식 API (/engine/*): BAZE 앱이 부른다. 기록은 BAZE 쪽에 두고, 여기서는 계산만 한다.
+#    설정값은 요청마다 함께 받는다(이 서버가 꺼져도 잃을 것이 없게).
+# ------------------------------------------------------------------
+def _b64(v) -> str | None:
+    return None if v is None else base64.b64encode(np.asarray(v, np.float32).tobytes()).decode()
+
+
+def _unb64(s) -> np.ndarray | None:
+    return None if not s else np.frombuffer(base64.b64decode(s), np.float32).copy()
+
+
+def _req_settings(conf, iou, agnostic, n_frames=None) -> dict:
+    raw = {k: v for k, v in (("conf", conf), ("iou", iou), ("n_frames", n_frames)) if v is not None}
+    if agnostic is not None:
+        raw["agnostic"] = str(agnostic).lower() in ("1", "true", "yes", "on")
+    s = dict(DEFAULTS)
+    for k, v in raw.items():
+        if k == "agnostic":
+            s[k] = v
+            continue
+        lo, hi = LIMITS[k]
+        v = min(max(float(v), lo), hi)
+        s[k] = int(round(v)) if k == "n_frames" else v
+    return s
+
+
+def _features(img, items: list) -> list:
+    crops = [crop(img, it["box"]) for it in items]
+    embs = EMBEDDER.embed(crops) if (EMBEDDER is not None and crops) else None
+    out = []
+    for n, (it, c) in enumerate(zip(items, crops)):
+        if it["cls"] not in CLASS_NAMES:
+            raise HTTPException(400, f"알 수 없는 종류: {it['cls']}")
+        out.append({"cls": it["cls"], "box": [round(float(v), 1) for v in it["box"]],
+                    "score": round(float(it.get("score", 1.0)), 3), "color_name": color_name(c),
+                    "emb": None if embs is None else _b64(embs[n]), "color": _b64(color_feature(c))})
+    return out
+
+
+@app.get("/engine/status")
+def engine_status():
+    return {"simple_mode": EMBEDDER is None, "simple_reason": SIMPLE_REASON,
+            "ocr": READER is not None, "ocr_reason": OCR_REASON, "roi": ROI, "rooms": VALID_ROOMS,
+            "classes": [{"key": c, "ko": CLASS_KO.get(c, c), "count_only": c in COUNT_ONLY} for c in CLASS_NAMES],
+            "det": {"input": [DETECTOR.w, DETECTOR.h], "output_shape": DETECTOR.out_shape, "kind": DETECTOR.kind},
+            "defaults": DEFAULTS, "limits": LIMITS}
+
+
+@app.post("/engine/detect")
+def engine_detect(image: UploadFile = File(...), conf: float | None = Form(None),
+                  iou: float | None = Form(None), agnostic: str | None = Form(None)):
+    s = _req_settings(conf, iou, agnostic)
+    img = decode(image.file.read())
+    with LOCK:
+        boxes = DETECTOR(img, s["conf"], s["iou"], s["agnostic"])
+    return {"w": img.shape[1], "h": img.shape[0], "boxes": boxes}
+
+
+@app.post("/engine/capture")
+def engine_capture(frames: list[UploadFile] = File(...), conf: float | None = Form(None),
+                   iou: float | None = Form(None), agnostic: str | None = Form(None),
+                   n_frames: int | None = Form(None)):
+    """정지 프레임 여러 장 -> 종류별 최빈값 + 대표 프레임의 박스와 비교용 특징(임베딩·색)."""
+    s = _req_settings(conf, iou, agnostic, n_frames)
+    imgs = [decode(f.file.read()) for f in frames[-max(1, s["n_frames"]):]]
+    with LOCK:
+        dets = [DETECTOR(im, s["conf"], s["iou"], s["agnostic"]) for im in imgs]
+        st = stabilize(dets)
+        img = imgs[st["rep"]]
+        items = _features(img, dets[st["rep"]])
+    log.info("engine 촬영: 프레임 %d장, 총개수 %s, 최빈값 %s", len(imgs), st["totals"], st["mode"])
+    return {"frame_index": st["rep"] + max(0, len(frames) - len(imgs)), "n_frames": len(imgs),
+            "w": img.shape[1], "h": img.shape[0], "items": items,
+            "stability": {k: v for k, v in st.items() if k != "rep"}}
+
+
+@app.post("/engine/features")
+def engine_features(image: UploadFile = File(...), items: str = Form(...)):
+    """사람이 고친 박스로 비교용 특징을 다시 구한다."""
+    try:
+        boxes = json.loads(items)
+        assert isinstance(boxes, list)
+    except Exception:
+        raise HTTPException(400, "박스 목록을 읽지 못했어요.")
+    img = decode(image.file.read())
+    with LOCK:
+        return {"items": _features(img, boxes)}
+
+
+@app.post("/engine/room/read")
+def engine_room_read(images: list[UploadFile] = File(...)):
+    return room_read(images)
+
+
+class CompareBody(BaseModel):
+    ins: dict[str, list[dict]]
+    outs: dict[str, list[dict]]
+    settings: dict = {}
+    all: bool = False
+
+
+def _bundles(rooms: dict) -> dict:
+    return {r: Bundle(r, [Item(i["cls"], emb=_unb64(i.get("emb")), color=_unb64(i.get("color")),
+                               box=tuple(i["box"]) if i.get("box") else None, score=float(i.get("score", 1.0)),
+                               uid=i["uid"], color_name=i.get("color_name") or "") for i in items])
+            for r, items in rooms.items() if items}
+
+
+@app.post("/engine/compare")
+def engine_compare(body: CompareBody):
+    """입고·출고가 모두 있는 호실의 옷 목록을 받아 비교만 한다."""
+    s = dict(DEFAULTS)
+    for k in ("w_emb", "w_color", "match_thr", "suggest_thr", "weak_margin"):
+        if k in body.settings:
+            lo, hi = LIMITS[k]
+            s[k] = min(max(float(body.settings[k]), lo), hi)
+    ins, outs = _bundles(body.ins), _bundles(body.outs)
+    every = [i for b in list(ins.values()) + list(outs.values()) for i in b.items]
+    simple = any(i.emb is None for i in every)
+    if not simple:
+        dims = {len(i.emb) for i in every}
+        simple = len(dims) > 1
+    if simple:
+        ins, outs = _simple(ins), _simple(outs)
+    with LOCK:
+        res = compare_all(ins, outs, match_cfg(s))
+    labels = {i.uid: i.label for i in every}
+    return {"simple_mode": simple, "result": res.to_dict(), "labels": labels,
+            "report": format_report(res, only_problems=not body.all)}
 
 
 app.mount("/", StaticFiles(directory=HERE / "static", html=True), name="static")
